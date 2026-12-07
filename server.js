@@ -74,6 +74,7 @@ const ACTION_HANDLERS = {
   fo_get_program_profile: foTicketActions.getProgramProfile,
   fo_get_program_sites: foTicketActions.getProgramSites,
   fo_get_program_ticket_categories: foTicketActions.getProgramTicketCategories,
+  fo_get_attachment_slots: foTicketActions.getAttachmentSlots,
 };
 
 app.post('/backoffice', async (req, res) => {

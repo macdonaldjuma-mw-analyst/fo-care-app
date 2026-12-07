@@ -1,5 +1,6 @@
 const db = require('../db');
 const notifications = require('../notifications');
+const attachmentRules = require('./attachments');
 
 const SCHEMA = '"FO_CARE_APP"';
 
@@ -123,6 +124,20 @@ async function createFoTicket(payload) {
       sourceSystem = programFo.source_system;
     }
 
+    // Required documents (e.g. Debt Cancellation: deceased farmer's ID and
+    // the chief's letter). Checked here, on the server, so a missing file
+    // can't get through even if the app screen is bypassed.
+    const slots = await attachmentRules.getSlotsForCategory(client, payload.category_id);
+    const attachmentCheck = attachmentRules.checkAttachments({
+      slots,
+      attachments: payload.attachments,
+      customFields: payload.custom_fields,
+    });
+    if (!attachmentCheck.ok) {
+      await client.query('ROLLBACK');
+      return { success: false, error: attachmentCheck.error };
+    }
+
     const { rows } = await client.query(
       `INSERT INTO ${SCHEMA}.tickets (
         category_id, fo_email, fo_name, site_id, site_name,
@@ -158,7 +173,9 @@ async function createFoTicket(payload) {
 
     ticket = rows[0];
 
-    if (payload.attachment_url) {
+    if (attachmentCheck.items.length) {
+      await attachmentRules.insertAttachments(client, ticket.id, attachmentCheck.items, 'fo');
+    } else if (payload.attachment_url) {
       await client.query(
         `INSERT INTO ${SCHEMA}.ticket_attachments (ticket_id, file_url, file_name, uploaded_by_role)
          VALUES ($1, $2, $3, 'fo')`,
@@ -395,7 +412,14 @@ async function getProgramTicketCategories(payload) {
             'field_group', f.field_group
           ) ORDER BY f.sort_order
         ) FILTER (WHERE f.id IS NOT NULL), '[]'
-      ) AS fields
+      ) AS fields,
+      COALESCE(
+        (SELECT json_agg(json_build_object(
+            'slot_key', s.slot_key, 'label', s.label, 'is_required', s.is_required, 'sort_order', s.sort_order
+          ) ORDER BY s.sort_order, s.id)
+         FROM ${SCHEMA}.ticket_category_attachment_slots s WHERE s.category_id = c.id),
+        '[]'
+      ) AS attachment_slots
     FROM ${SCHEMA}.ticket_categories c
     LEFT JOIN ${SCHEMA}.ticket_category_fields f ON f.category_id = c.id
     WHERE c.is_active = true
@@ -407,7 +431,22 @@ async function getProgramTicketCategories(payload) {
   return { success: true, data: rows };
 }
 
+/**
+ * Required-document rules for every category, as flat rows. Used by the FO
+ * app to add the upload boxes to the category list for Core FOs, whose
+ * category list still comes from n8n.
+ */
+async function getAttachmentSlots() {
+  const { rows } = await db.query(
+    `SELECT category_id, slot_key, label, is_required, sort_order
+     FROM ${SCHEMA}.ticket_category_attachment_slots
+     ORDER BY category_id, sort_order, id`
+  );
+  return { success: true, data: rows };
+}
+
 module.exports = {
+  getAttachmentSlots,
   createFoTicket,
   getMyTickets,
   getTicketComments,
