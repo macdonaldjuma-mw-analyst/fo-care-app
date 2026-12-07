@@ -121,7 +121,11 @@ async function getTicketDetail(payload) {
       (SELECT ticket_number FROM ${SCHEMA}.tickets rt WHERE rt.id = t.related_ticket_id) AS related_ticket_number,
       (t.sla_due_at IS NOT NULL AND now() > t.sla_due_at AND t.status_code IN ('OPEN', 'IN_PROGRESS', 'REOPENED')) AS is_overdue,
       COALESCE((SELECT json_agg(json_build_object('file_url', a.file_url, 'file_name', a.file_name,
-          'uploaded_by_role', a.uploaded_by_role, 'uploaded_at', a.uploaded_at) ORDER BY a.uploaded_at)
+          'uploaded_by_role', a.uploaded_by_role, 'uploaded_at', a.uploaded_at,
+          'attachment_type', a.attachment_type,
+          'attachment_label', (SELECT s.label FROM ${SCHEMA}.ticket_category_attachment_slots s
+                               WHERE s.category_id = t.category_id AND s.slot_key = a.attachment_type))
+          ORDER BY a.uploaded_at, a.id)
         FROM ${SCHEMA}.ticket_attachments a WHERE a.ticket_id = t.id), '[]') AS attachments,
       COALESCE((SELECT json_agg(json_build_object('author_role', cm.author_role, 'author_name', cm.author_name,
           'comment_text', cm.comment_text, 'created_at', cm.created_at) ORDER BY cm.created_at)
