@@ -49,12 +49,31 @@ async function getTicketCategories(payload) {
   return { success: true, data: rows };
 }
 
+/**
+ * Site / FO list for the hotline intake form. Core comes from pod_structure
+ * exactly as before; non-core programs (MOP) are appended from
+ * program_sites + fo_user_sites, one row per FO-site pair (an FO with two
+ * sites appears twice, once per site). Core rows come first, in the same
+ * order as before. A program site with no FO assigned is left out, because
+ * this list is used to find an FO.
+ */
 async function getPodStructure(payload) {
   await requireAgent(payload.email);
   const { rows } = await db.query(
     `SELECT site_id, district, site_name, field_officer, fo_email
-     FROM ${SCHEMA}.pod_structure
-     ORDER BY field_officer`
+     FROM (
+       SELECT 0 AS grp, site_id, district, site_name, field_officer, fo_email
+       FROM ${SCHEMA}.pod_structure
+       UNION ALL
+       SELECT 1 AS grp, s.site_id, s.district, s.site_name, u.name AS field_officer, u.email AS fo_email
+       FROM ${SCHEMA}.fo_user_sites us
+       JOIN ${SCHEMA}.fo_users u ON u.email = us.fo_email AND u.is_active = true
+       JOIN ${SCHEMA}.program_sites s ON s.site_id = us.site_id
+       WHERE NOT EXISTS (
+         SELECT 1 FROM ${SCHEMA}.pod_structure ps WHERE lower(btrim(ps.fo_email)) = u.email
+       )
+     ) x
+     ORDER BY grp, field_officer`
   );
   return { success: true, data: rows };
 }

@@ -67,6 +67,13 @@ const ACTION_HANDLERS = {
   fo_get_my_tickets: foTicketActions.getMyTickets,
   fo_get_ticket_comments: foTicketActions.getTicketComments,
   fo_lookup_account: foTicketActions.lookupAccount,
+
+  // Non-core programs (e.g. MOP). GAS calls fo_get_program_profile only
+  // when an email is not found on the Core FSPM sheet; the other two give
+  // those FOs their program's ticket categories and site list.
+  fo_get_program_profile: foTicketActions.getProgramProfile,
+  fo_get_program_sites: foTicketActions.getProgramSites,
+  fo_get_program_ticket_categories: foTicketActions.getProgramTicketCategories,
 };
 
 app.post('/backoffice', async (req, res) => {
