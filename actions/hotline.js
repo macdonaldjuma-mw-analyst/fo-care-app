@@ -1,5 +1,6 @@
 const db = require('../db');
 const { AuthorizationError } = require('./admin');
+const attachmentRules = require('./attachments');
 
 const SCHEMA = '"FO_CARE_APP"';
 
@@ -39,7 +40,14 @@ async function getTicketCategories(payload) {
             'is_locked', f.is_locked
           ) ORDER BY f.sort_order
         ) FILTER (WHERE f.id IS NOT NULL), '[]'
-      ) AS fields
+      ) AS fields,
+      COALESCE(
+        (SELECT json_agg(json_build_object(
+            'slot_key', s.slot_key, 'label', s.label, 'is_required', s.is_required, 'sort_order', s.sort_order
+          ) ORDER BY s.sort_order, s.id)
+         FROM ${SCHEMA}.ticket_category_attachment_slots s WHERE s.category_id = c.id),
+        '[]'
+      ) AS attachment_slots
     FROM ${SCHEMA}.ticket_categories c
     LEFT JOIN ${SCHEMA}.ticket_category_fields f ON f.category_id = c.id
     WHERE c.is_active = true
@@ -159,6 +167,21 @@ async function createHotlineTicket(payload) {
   try {
     await client.query('BEGIN');
 
+    // Required documents apply to hotline tickets too, except follow-up
+    // calls (a ticket linked to an existing one), which rely on the files
+    // already on the original ticket.
+    const slots = await attachmentRules.getSlotsForCategory(client, payload.category_id);
+    const attachmentCheck = attachmentRules.checkAttachments({
+      slots,
+      attachments: payload.attachments,
+      customFields: payload.custom_fields,
+      skipRequired: payload.related_ticket_id != null,
+    });
+    if (!attachmentCheck.ok) {
+      await client.query('ROLLBACK');
+      return { success: false, error: attachmentCheck.error };
+    }
+
     const { rows } = await client.query(
       `INSERT INTO ${SCHEMA}.tickets (
         category_id, fo_email, fo_name, site_id, site_name,
@@ -196,6 +219,10 @@ async function createHotlineTicket(payload) {
     }
 
     const ticket = rows[0];
+
+    if (attachmentCheck.items.length) {
+      await attachmentRules.insertAttachments(client, ticket.id, attachmentCheck.items, 'call_center');
+    }
 
     if (Boolean(payload.is_fcr)) {
       await client.query(
